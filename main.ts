@@ -4,10 +4,11 @@
 //
 //   - Core long: buy the full $1,000 on the first scored bar and stay long.
 //     The dev window drifts +2.9% ($59,207 -> $60,926); the drift is the profit.
-//   - Slow sleeve (EMA25): sell a $200 clip when the close runs 35 bps above
-//     its 25-bar EMA, down to a 40% of equity floor; buy it back on a 25 bps
-//     dip below the EMA. Selling strength before the sharp down hours lifts
-//     the per-bar Sharpe (dev: buy-and-hold 0.89 annualised, this sleeve 1.15).
+//   - Slow sleeve (EMA20): sell a $250 clip when the close runs 40 bps above
+//     its 20-bar EMA, down to a 30% of equity floor; buy it back on a 20 bps
+//     dip below the EMA. Selling only big strength before the sharp down hours
+//     lifts the per-bar Sharpe (dev: buy-and-hold 0.89 annualised, this sleeve
+//     1.25), while the quick rebuy keeps the drift capture high.
 //   - Opener sleeves (first 120 scored bars only): three $120 sleeves that
 //     sell on a 14 bps rise over their entry and buy back on a 5 bps pullback
 //     from the trailing high, or 2 bars after the sell at the latest. A 4-hour
@@ -24,7 +25,7 @@
 //
 // Dev-window grade (kit's frozen 24h, local sim calibrated against the
 // official grader's buy-and-hold score to 4 significant figures):
-// net PnL +$23.75, Sharpe annualised +1.05, 62 trades, max drawdown 2.00%.
+// net PnL +$28.57, Sharpe annualised +1.16, 63 trades, max drawdown 2.10%.
 // Gate (Lesson 51): PnL >= +$20 and Sharpe annualised >= +1.0. Both clear.
 // Lessons applied: 51 (the +2%/Sharpe+1.0 gate), 34/46 (Sharpe annualised on
 // the 1,440-bar window scale), 17/18/20 (dip-buy/simple beats active breakout:
@@ -37,13 +38,13 @@ const MICRO = 1_000_000n; // micro-USDC per USDC
 const MIN_NOTIONAL_MICRO = 100_000_000n; // $100: the smallest buy, and the smallest sell at the latest close
 const MAX_SLIPPAGE_BPS = 300;
 
-// Slow sleeve (EMA25): sell strength, buy dips, never below a 40% floor.
-const SLOW_EMA_N = 25;
-const SLOW_SELL_BPS = 35;
-const SLOW_BUY_BPS = 25;
-const SLOW_SIZE_MICRO = 200_000_000n; // $200 a clip
+// Slow sleeve (EMA20): sell strength, buy dips, never below a 30% floor.
+const SLOW_EMA_N = 20;
+const SLOW_SELL_BPS = 40;
+const SLOW_BUY_BPS = 20;
+const SLOW_SIZE_MICRO = 250_000_000n; // $250 a clip
 const SLOW_MIN_SELL_MICRO = 110_000_000n; // never sell under $110 at the close
-const SLOW_FLOOR_BPS = 4000; // 40% of equity stays invested
+const SLOW_FLOOR_BPS = 3000; // 30% of equity stays invested
 
 // Opener sleeves: three $120 sleeves, only while scoredBar < 120.
 const OPENER_BARS = 120;
@@ -70,7 +71,7 @@ interface Pending {
 
 const state = {
   closesSeen: 0,
-  ema25: null as number | null,
+  emaSlow: null as number | null,
   boughtInitial: false,
   nextId: 1,
   pending: new Map<string, Pending>(),
@@ -130,8 +131,8 @@ function onBatch(s: BarsState, batch: Batch): OrderInput[] {
   const scoredBar = s.seq - s.warmupBars;
 
   // History first: the EMA builds from every close, warm-up bars included.
-  if (state.ema25 === null) state.ema25 = close;
-  else state.ema25 += (close - state.ema25) * (2 / (SLOW_EMA_N + 1));
+  if (state.emaSlow === null) state.emaSlow = close;
+  else state.emaSlow += (close - state.emaSlow) * (2 / (SLOW_EMA_N + 1));
   state.closesSeen++;
   if (s.warmingUp) return []; // orders decided here would be rejected
 
@@ -156,8 +157,8 @@ function onBatch(s: BarsState, batch: Batch): OrderInput[] {
   }
 
   // --- slow sleeve: sell strength above the EMA, buy dips below it ---
-  if (scoredBar >= SLOW_EMA_N && state.ema25 !== null) {
-    const ema = state.ema25;
+  if (scoredBar >= SLOW_EMA_N && state.emaSlow !== null) {
+    const ema = state.emaSlow;
     if (close > ema * (1 + SLOW_SELL_BPS / 10000)) {
       const posVal = valueMicro(vQty, closeRaw);
       const floor = (s.equity * BigInt(SLOW_FLOOR_BPS)) / 10000n;
